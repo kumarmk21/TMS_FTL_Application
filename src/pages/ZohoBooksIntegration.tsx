@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { BookOpen, Link2, Unlink, Loader2, CheckCircle, AlertCircle, RefreshCw, ExternalLink, Users, Upload, ArrowRight, FileText, Eye, Send, Wrench, Calendar, AlertTriangle, X, Wallet, ArrowLeft, Pencil, CreditCard, History, Settings, Clock, SearchCheck, CheckSquare, RotateCcw } from 'lucide-react';
+import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
 import VendorPaymentsDashboard from './VendorPaymentsDashboard';
 import VendorPaymentHistory from './VendorPaymentHistory';
@@ -129,6 +130,7 @@ interface PendingTHC {
   thc_gross_amount: number;
   zoho_sync_status?: string;
   zoho_books_id?: string | null;
+  zoho_marked_manually?: boolean;
 }
 
 interface PendingInvoice {
@@ -150,6 +152,7 @@ interface ProcessedInvoice {
   zoho_invoice_id: string;
   zoho_invoice_number: string | null;
   zoho_synced_at: string | null;
+  zoho_marked_manually?: boolean;
 }
 
 interface AthRecord {
@@ -176,6 +179,7 @@ interface AthRecord {
   zoho_ath_payment_id: string | null;
   zoho_ath_error: string | null;
   zoho_books_id: string | null;
+  zoho_marked_manually?: boolean;
 }
 
 interface BthRecord {
@@ -206,9 +210,12 @@ interface BthRecord {
   zoho_bth_error: string | null;
   zoho_bth_payment_id: string | null;
   zoho_books_id: string | null;
+  zoho_marked_manually?: boolean;
 }
 
 export default function ZohoBooksIntegration() {
+  const { profile } = useAuth();
+  const isAdmin = profile?.role === 'admin';
   const [status, setStatus] = useState<ConnectionStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [connecting, setConnecting] = useState(false);
@@ -273,6 +280,10 @@ export default function ZohoBooksIntegration() {
   const [viewingBth, setViewingBth] = useState<BthRecord | null>(null);
   const [submittingBth, setSubmittingBth] = useState<string | null>(null);
   const [markingAthBth, setMarkingAthBth] = useState<string | null>(null);
+  const [markingInvoice, setMarkingInvoice] = useState<string | null>(null);
+  const [markingTHC, setMarkingTHC] = useState<string | null>(null);
+  const [markingAth, setMarkingAth] = useState<string | null>(null);
+  const [markingBth, setMarkingBth] = useState<string | null>(null);
   const [verifyingAthBth, setVerifyingAthBth] = useState<string | null>(null);
   const [retryingAthBth, setRetryingAthBth] = useState<string | null>(null);
 
@@ -395,7 +406,7 @@ export default function ZohoBooksIntegration() {
     try {
       const { data: lrBills, error: lrError } = await supabase
         .from('lr_bill')
-        .select('bill_id, lr_bill_number, lr_bill_date, billing_party_name, bill_amount, sub_total, zoho_invoice_id, zoho_invoice_number, zoho_synced_at')
+        .select('bill_id, lr_bill_number, lr_bill_date, billing_party_name, bill_amount, sub_total, zoho_invoice_id, zoho_invoice_number, zoho_synced_at, zoho_marked_manually')
         .in('bill_status', ['Active', 'Regenerated'])
         .not('zoho_invoice_id', 'is', null)
         .order('zoho_synced_at', { ascending: false })
@@ -405,7 +416,7 @@ export default function ZohoBooksIntegration() {
 
       const { data: whBills, error: whError } = await supabase
         .from('warehouse_bill')
-        .select('bill_id, bill_number, bill_date, billing_party_name, total_amount, sub_total, zoho_invoice_id, zoho_invoice_number, zoho_synced_at')
+        .select('bill_id, bill_number, bill_date, billing_party_name, total_amount, sub_total, zoho_invoice_id, zoho_invoice_number, zoho_synced_at, zoho_marked_manually')
         .not('zoho_invoice_id', 'is', null)
         .order('zoho_synced_at', { ascending: false })
         .limit(500);
@@ -423,6 +434,7 @@ export default function ZohoBooksIntegration() {
           zoho_invoice_id: b.zoho_invoice_id,
           zoho_invoice_number: b.zoho_invoice_number,
           zoho_synced_at: b.zoho_synced_at,
+          zoho_marked_manually: b.zoho_marked_manually || false,
         })),
         ...(whBills || []).map((b: any) => ({
           bill_id: b.bill_id,
@@ -434,6 +446,7 @@ export default function ZohoBooksIntegration() {
           zoho_invoice_id: b.zoho_invoice_id,
           zoho_invoice_number: b.zoho_invoice_number,
           zoho_synced_at: b.zoho_synced_at,
+          zoho_marked_manually: b.zoho_marked_manually || false,
         })),
       ];
 
@@ -504,7 +517,7 @@ export default function ZohoBooksIntegration() {
           vehicle_type, vehicle_number, thc_vendor,
           thc_amount, thc_advance_amount, thc_balance_amount,
           ven_act_name, ven_act_number, ven_act_ifsc, ven_act_bank, ven_act_branch,
-          ath_date, thc_date, zoho_ath_sync_status, zoho_ath_payment_id, zoho_ath_error, zoho_books_id
+          ath_date, thc_date, zoho_ath_sync_status, zoho_ath_payment_id, zoho_ath_error, zoho_books_id, zoho_marked_manually
         `)
         .not('ath_date', 'is', null)
         .order('ath_date', { ascending: false })
@@ -639,7 +652,7 @@ export default function ZohoBooksIntegration() {
           thc_amount, thc_advance_amount, thc_balance_amount,
           ven_act_name, ven_act_number, ven_act_ifsc, ven_act_bank, ven_act_branch,
           thc_balance_payment_date, thc_balance_pmt_utr_details, thc_date,
-          zoho_ath_sync_status, zoho_ath_error, zoho_bth_sync_status, zoho_bth_error, zoho_bth_payment_id, zoho_books_id
+          zoho_ath_sync_status, zoho_ath_error, zoho_bth_sync_status, zoho_bth_error, zoho_bth_payment_id, zoho_books_id, zoho_marked_manually
         `)
         .not('thc_balance_payment_date', 'is', null)
         .order('thc_balance_payment_date', { ascending: false })
@@ -779,6 +792,128 @@ export default function ZohoBooksIntegration() {
       setBthError(err.message || 'Failed to mark ATH as pushed');
     } finally {
       setMarkingAthBth(null);
+    }
+  };
+
+  const markInvoicePushed = async (inv: PendingInvoice) => {
+    if (!isAdmin) return;
+    if (!confirm(`Mark bill ${inv.bill_number} as already pushed to Zoho Books?\n\nUse this only if the bill already exists in Zoho Books. It will move to the Pushed list and will NOT be pushed again.`)) return;
+    setMarkingInvoice(inv.bill_id);
+    setError('');
+    try {
+      const table = inv.bill_type === 'LR' ? 'lr_bill' : 'warehouse_bill';
+      const { error } = await supabase
+        .from(table)
+        .update({
+          zoho_invoice_id: 'manual',
+          zoho_invoice_number: null,
+          zoho_synced_at: new Date().toISOString(),
+          zoho_marked_manually: true,
+        } as any)
+        .eq('bill_id', inv.bill_id);
+      if (error) throw error;
+      setSuccess(`Bill ${inv.bill_number} marked as already pushed to Zoho Books.`);
+      setTimeout(() => setSuccess(''), 5000);
+      await fetchPendingInvoices();
+      await fetchProcessedInvoices();
+      await fetchInvoiceStats();
+    } catch (err: any) {
+      setError(err.message || 'Failed to mark bill as pushed');
+    } finally {
+      setMarkingInvoice(null);
+    }
+  };
+
+  const markSelectedInvoicesPushed = async () => {
+    if (!isAdmin || selectedBillIds.size === 0) return;
+    const selected = filteredPendingInvoicesNew.filter(inv => selectedBillIds.has(inv.bill_id));
+    if (selected.length === 0) return;
+    if (!confirm(`Mark ${selected.length} selected bill(s) as already pushed to Zoho Books?\n\nUse this only if they already exist in Zoho Books. They will move to the Pushed list and will NOT be pushed again.`)) return;
+    setError('');
+    try {
+      const lrIds = selected.filter(s => s.bill_type === 'LR').map(s => s.bill_id);
+      const whIds = selected.filter(s => s.bill_type === 'WH').map(s => s.bill_id);
+      const payload = {
+        zoho_invoice_id: 'manual',
+        zoho_invoice_number: null,
+        zoho_synced_at: new Date().toISOString(),
+        zoho_marked_manually: true,
+      };
+      if (lrIds.length > 0) {
+        const { error } = await supabase.from('lr_bill').update(payload as any).in('bill_id', lrIds);
+        if (error) throw error;
+      }
+      if (whIds.length > 0) {
+        const { error } = await supabase.from('warehouse_bill').update(payload as any).in('bill_id', whIds);
+        if (error) throw error;
+      }
+      setSuccess(`${selected.length} bill(s) marked as already pushed to Zoho Books.`);
+      setTimeout(() => setSuccess(''), 5000);
+      await fetchPendingInvoices();
+      await fetchProcessedInvoices();
+      await fetchInvoiceStats();
+    } catch (err: any) {
+      setError(err.message || 'Failed to mark bills as pushed');
+    }
+  };
+
+  const markTHCPushed = async (t: PendingTHC) => {
+    if (!isAdmin) return;
+    if (!confirm(`Mark THC ${t.thc_id_number} as already pushed to Zoho Books?\n\nUse this only if the purchase bill already exists in Zoho Books. It will move to the Pushed list and will NOT be pushed again.`)) return;
+    setMarkingTHC(t.thc_id);
+    setError('');
+    try {
+      const { error } = await supabase
+        .from('thc_details')
+        .update({ zoho_sync_status: 'synced', zoho_synced_at: new Date().toISOString(), zoho_marked_manually: true } as any)
+        .eq('thc_id', t.thc_id);
+      if (error) throw error;
+      setSuccess(`THC ${t.thc_id_number} marked as already pushed to Zoho Books.`);
+      setTimeout(() => setSuccess(''), 5000);
+      await fetchPendingTHCs();
+      await fetchPurchaseStats();
+    } catch (err: any) {
+      setError(err.message || 'Failed to mark THC as pushed');
+    } finally {
+      setMarkingTHC(null);
+    }
+  };
+
+  const markAthPushed = async (record: AthRecord) => {
+    setMarkingAth(record.thc_id);
+    setAthError('');
+    try {
+      const { error } = await supabase
+        .from('thc_details')
+        .update({ zoho_ath_sync_status: 'synced', zoho_synced_at: new Date().toISOString(), zoho_marked_manually: true } as any)
+        .eq('thc_id', record.thc_id);
+      if (error) throw error;
+      setAthRecords(prev => prev.map(r => r.thc_id === record.thc_id ? { ...r, zoho_ath_sync_status: 'synced' } : r));
+      setSuccess(`ATH marked as pushed for ${record.thc_id_number}.`);
+      setTimeout(() => setSuccess(''), 5000);
+    } catch (err: any) {
+      setAthError(err.message || 'Failed to mark ATH as pushed');
+    } finally {
+      setMarkingAth(null);
+    }
+  };
+
+  const markBthPushed = async (record: BthRecord) => {
+    setMarkingBth(record.thc_id);
+    setBthError('');
+    try {
+      const { error } = await supabase
+        .from('thc_details')
+        .update({ zoho_bth_sync_status: 'synced', zoho_synced_at: new Date().toISOString(), zoho_marked_manually: true } as any)
+        .eq('thc_id', record.thc_id);
+      if (error) throw error;
+      setBthRecords(prev => prev.map(r => r.thc_id === record.thc_id ? { ...r, zoho_bth_sync_status: 'synced' } : r));
+      setSuccess(`BTH marked as pushed for ${record.thc_id_number}.`);
+      setTimeout(() => setSuccess(''), 5000);
+    } catch (err: any) {
+      setBthError(err.message || 'Failed to mark BTH as pushed');
+    } finally {
+      setMarkingBth(null);
     }
   };
 
@@ -1176,7 +1311,7 @@ export default function ZohoBooksIntegration() {
         .from('thc_details')
         .select(`
           thc_id, thc_number, thc_id_number, lr_number, thc_date, thc_vendor,
-          thc_gross_amount, zoho_sync_status, zoho_books_id,
+          thc_gross_amount, zoho_sync_status, zoho_books_id, zoho_marked_manually,
           vendor_master:thc_vendor (vendor_name)
         `)
         .not('thc_id_number', 'is', null);
@@ -1205,6 +1340,7 @@ export default function ZohoBooksIntegration() {
         thc_gross_amount: parseFloat(t.thc_gross_amount || '0'),
         zoho_sync_status: t.zoho_sync_status || 'not_synced',
         zoho_books_id: t.zoho_books_id || null,
+        zoho_marked_manually: t.zoho_marked_manually || false,
       }));
 
       setPendingTHCs(thcs);
@@ -2007,7 +2143,16 @@ export default function ZohoBooksIntegration() {
                             <td className="px-4 py-2 text-gray-600 text-xs">{formatDateShort(inv.bill_date)}</td>
                             <td className="px-4 py-2 text-gray-900">{inv.customer_name}</td>
                             <td className="px-4 py-2 text-right text-gray-700 font-medium">{formatCurrency(inv.amount)}</td>
-                            <td className="px-4 py-2 text-gray-500 font-mono text-xs">{inv.zoho_invoice_number || inv.zoho_invoice_id}</td>
+                            <td className="px-4 py-2 text-xs">
+                              {inv.zoho_marked_manually ? (
+                                <span className="inline-flex items-center gap-1 text-gray-500 italic">
+                                  <CheckSquare className="w-3 h-3" />
+                                  Marked manually
+                                </span>
+                              ) : (
+                                <span className="text-gray-500 font-mono">{inv.zoho_invoice_number || inv.zoho_invoice_id}</span>
+                              )}
+                            </td>
                             <td className="px-4 py-2 text-gray-500 text-xs">{inv.zoho_synced_at ? new Date(inv.zoho_synced_at).toLocaleString('en-IN') : '-'}</td>
                           </tr>
                         ))}
@@ -2075,6 +2220,9 @@ export default function ZohoBooksIntegration() {
                       <th className="text-left px-4 py-2 text-xs font-medium text-gray-500 uppercase tracking-wide">Date</th>
                       <th className="text-left px-4 py-2 text-xs font-medium text-gray-500 uppercase tracking-wide">Customer</th>
                       <th className="text-right px-4 py-2 text-xs font-medium text-gray-500 uppercase tracking-wide">Amount</th>
+                      {isAdmin && (
+                        <th className="text-left px-4 py-2 text-xs font-medium text-gray-500 uppercase tracking-wide">Actions</th>
+                      )}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
@@ -2111,6 +2259,22 @@ export default function ZohoBooksIntegration() {
                           </td>
                           <td className="px-4 py-2 text-gray-900">{inv.customer_name}</td>
                           <td className="px-4 py-2 text-right text-gray-700 font-medium">{formatCurrency(inv.amount)}</td>
+                          {isAdmin && (
+                            <td className="px-4 py-2">
+                              <button
+                                onClick={() => markInvoicePushed(inv)}
+                                disabled={markingInvoice === inv.bill_id}
+                                className="p-1.5 text-amber-600 hover:bg-amber-50 rounded-lg transition-colors disabled:opacity-50"
+                                title="Mark as already pushed to Zoho Books (admin, manual)"
+                              >
+                                {markingInvoice === inv.bill_id ? (
+                                  <Loader2 className="w-4 h-4 animate-spin" />
+                                ) : (
+                                  <CheckSquare className="w-4 h-4" />
+                                )}
+                              </button>
+                            </td>
+                          )}
                         </tr>
                       );
                     })}
@@ -2138,6 +2302,16 @@ export default function ZohoBooksIntegration() {
               {pushing ? <Loader2 className="w-4 h-4 animate-spin" /> : dryRunOnly ? <Eye className="w-4 h-4" /> : <Send className="w-4 h-4" />}
               {pushing ? 'Processing...' : dryRunOnly ? `Preview All ${filteredPendingInvoicesNew.length}` : `Push All ${filteredPendingInvoicesNew.length} Filtered`}
             </button>
+            {isAdmin && (
+              <button
+                onClick={markSelectedInvoicesPushed}
+                disabled={selectedBillIds.size === 0}
+                className="flex items-center gap-2 px-5 py-2.5 bg-amber-600 text-white rounded-lg text-sm font-medium hover:bg-amber-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              >
+                <CheckSquare className="w-4 h-4" />
+                Mark {selectedBillIds.size} Selected as Already Pushed
+              </button>
+            )}
             {selectedBillIds.size > 0 && (
               <button
                 onClick={() => setSelectedBillIds(new Set())}
@@ -2568,6 +2742,9 @@ export default function ZohoBooksIntegration() {
                         <th className="text-left px-4 py-2 text-xs font-medium text-gray-500 uppercase tracking-wide">Vendor</th>
                         <th className="text-right px-4 py-2 text-xs font-medium text-gray-500 uppercase tracking-wide">Amount</th>
                         <th className="text-left px-4 py-2 text-xs font-medium text-gray-500 uppercase tracking-wide">Status</th>
+                        {thcSubTab === 'not_pushed' && isAdmin && (
+                          <th className="text-left px-4 py-2 text-xs font-medium text-gray-500 uppercase tracking-wide">Actions</th>
+                        )}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100">
@@ -2594,13 +2771,31 @@ export default function ZohoBooksIntegration() {
                             <td className="px-4 py-2 text-right text-gray-700 font-medium">{formatCurrency(t.thc_gross_amount)}</td>
                             <td className="px-4 py-2">
                               {status === 'synced' ? (
-                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-700">Pushed</span>
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-700">
+                                  {t.zoho_marked_manually ? 'Marked manually' : 'Pushed'}
+                                </span>
                               ) : status === 'failed' ? (
                                 <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-700">Failed</span>
                               ) : (
                                 <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-700">Pending</span>
                               )}
                             </td>
+                            {thcSubTab === 'not_pushed' && isAdmin && (
+                              <td className="px-4 py-2">
+                                <button
+                                  onClick={() => markTHCPushed(t)}
+                                  disabled={markingTHC === t.thc_id}
+                                  className="p-1.5 text-amber-600 hover:bg-amber-50 rounded-lg transition-colors disabled:opacity-50"
+                                  title="Mark as already pushed to Zoho Books (admin, manual)"
+                                >
+                                  {markingTHC === t.thc_id ? (
+                                    <Loader2 className="w-4 h-4 animate-spin" />
+                                  ) : (
+                                    <CheckSquare className="w-4 h-4" />
+                                  )}
+                                </button>
+                              </td>
+                            )}
                           </tr>
                         );
                       })}
@@ -3090,6 +3285,20 @@ export default function ZohoBooksIntegration() {
                                 <Send className="w-4 h-4" />
                               )}
                             </button>
+                            {isAdmin && record.zoho_ath_sync_status !== 'synced' && (
+                              <button
+                                onClick={() => markAthPushed(record)}
+                                disabled={markingAth === record.thc_id}
+                                className="p-1.5 text-amber-600 hover:bg-amber-50 rounded-lg transition-colors disabled:opacity-50"
+                                title="Mark ATH as pushed (admin, manual)"
+                              >
+                                {markingAth === record.thc_id ? (
+                                  <Loader2 className="w-4 h-4 animate-spin" />
+                                ) : (
+                                  <CheckSquare className="w-4 h-4" />
+                                )}
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -3435,7 +3644,7 @@ export default function ZohoBooksIntegration() {
                                 <Pencil className="w-4 h-4" />
                               </button>
                             )}
-                            {record.zoho_ath_sync_status !== 'synced' && (
+                            {isAdmin && record.zoho_ath_sync_status !== 'synced' && (
                               <>
                                 {record.zoho_ath_sync_status === 'failed' && (
                                   <button
@@ -3489,6 +3698,20 @@ export default function ZohoBooksIntegration() {
                                 <Send className="w-4 h-4" />
                               )}
                             </button>
+                            {isAdmin && record.zoho_bth_sync_status !== 'synced' && (
+                              <button
+                                onClick={() => markBthPushed(record)}
+                                disabled={markingBth === record.thc_id}
+                                className="p-1.5 text-amber-600 hover:bg-amber-50 rounded-lg transition-colors disabled:opacity-50"
+                                title="Mark BTH as pushed (admin, manual)"
+                              >
+                                {markingBth === record.thc_id ? (
+                                  <Loader2 className="w-4 h-4 animate-spin" />
+                                ) : (
+                                  <CheckSquare className="w-4 h-4" />
+                                )}
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
